@@ -56,6 +56,34 @@ the pinned nf-nomad plugin releases require ≥ 26.04.3), a **JDK**, and **Docke
 needs none of them locally — the head job carries its own Nextflow and the work runs in
 containers.
 
+### On macOS
+
+Three things that bite here and nowhere else.
+
+**`JAVA_HOME`.** `nextflow.config` falls back to `/usr/local/opt/openjdk`, which is where
+Intel-Mac Homebrew puts it. On Apple Silicon, Homebrew lives under `/opt/homebrew`, so the
+fallback resolves to nothing. The value is read from the environment first, so export it:
+
+```bash
+echo 'export JAVA_HOME=/opt/homebrew/opt/openjdk' >> ~/.zshrc   # Apple Silicon
+# Intel Macs need nothing; the fallback is already correct there
+```
+
+**The container images are `linux/amd64` only.** They are built by `docker build` on an
+`ubuntu-latest` runner with no `--platform` and no buildx, so there is no `arm64` variant. On
+Apple Silicon, Docker will either refuse with *no matching manifest* or run them under
+emulation, which is slow and is least reliable for the JVM-based H2O image. Two ways round it:
+
+```bash
+export DOCKER_DEFAULT_PLATFORM=linux/amd64    # accept emulation for rung 2
+```
+
+or skip rung 2 and go from the stub run straight to the cluster's `test` profile (rung 3), where
+the node is `amd64` and nothing is emulated. On an Intel Mac none of this applies.
+
+**`$EDITOR` is usually unset**, so any instruction of the form `$EDITOR <file>` fails with
+*command not found*. Use `nano`, or `open -e` for TextEdit.
+
 ### Initialise local config
 
 ```bash
@@ -120,7 +148,9 @@ install -m 600 /dev/null ~/puc-ana-context.yaml
 
 # 2. open it in an editor and paste the snippet. Do NOT echo it, cat it into place,
 #    or pass it on a command line: all three put the token in your shell history.
-$EDITOR ~/puc-ana-context.yaml
+#    `nano` is present on every macOS install; $EDITOR is usually NOT set there,
+#    so `$EDITOR <file>` fails with "command not found".
+nano ~/puc-ana-context.yaml
 
 # 3. import it
 abc auth context add --from-file ~/puc-ana-context.yaml
@@ -134,6 +164,16 @@ abc auth context list
 # 5. remove the copy. The credential now lives in ~/.abc/config.yaml.
 rm -f ~/puc-ana-context.yaml
 ```
+
+**The snippet must be a _member_ context, and you should check that it is.** A context
+exported from an operator's machine can carry cluster-wide credentials alongside the service
+wiring — a Grafana admin password under `admin.services.grafana.cred_source.local.password`,
+MinIO root credentials under `admin.services.minio.access_key` and `.secret_key`, an `admin.id`,
+and a `capabilities.secrets` block. A member context carries none of those: its MinIO entry is
+its own `cred_source.local.user` and `.password`, and its Nomad entry is its own scoped token
+and its group's `namespace`. Before importing, read the file and satisfy yourself that the four
+field names above are absent. If any is present, do not import it — say so, and ask for a member
+context instead.
 
 **Use the file form, not the flag form.** The flag form
 (`abc auth context add <name> --endpoint … --access-token …`) sets exactly those two fields and
