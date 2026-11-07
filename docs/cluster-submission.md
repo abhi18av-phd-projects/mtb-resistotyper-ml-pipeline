@@ -80,7 +80,7 @@ Eight values. None of them can be derived, and the last two are secrets.
 
 | | variable | example | secret |
 |---|---|---|---|
-| 1 | context name | `seedling-ana` | no |
+| 1 | context name | `puc-ana` | no |
 | 2 | API endpoint | `https://seedling.abc-cluster.cloud` | no |
 | 3 | group bucket | `su-mbhg-bioinformatics` | no |
 | 4 | Nomad namespace | `su-mbhg-bioinformatics` | no |
@@ -90,7 +90,8 @@ Eight values. None of them can be derived, and the last two are secrets.
 | 8 | API access token · MinIO access key + secret | — | **yes** |
 
 Values 3–7 are the same for everyone working on this pipeline and are already in
-`site.env.example` as comments. Values 1, 2 and 8 are yours.
+`site.env.example` as comments. **Values 1, 2 and 8 are yours, and all three arrive together
+in the context snippet of §3** — you do not transcribe them by hand.
 
 **What your MinIO key and secret are for, and what they are not for.** They are for reaching
 object storage *directly* — `mc`, the AWS CLI, DuckDB's httpfs extension, a notebook reading a
@@ -102,13 +103,45 @@ problem.
 
 ---
 
-## 3. One-time setup
+## 3. Install your credentials
+
+Your cluster identity arrives as a **context YAML snippet**, sent to you privately. It is
+produced on the other side with `abc auth context show yaml`, and it carries your API endpoint,
+your access token and the cluster's service wiring in one block.
+
+**That snippet is a credential.** Treat it the way you would a password: it is not something to
+paste into a terminal as a command argument, to keep in a repository or a cloud-synced folder,
+or to leave sitting in a chat once you have used it.
 
 ```bash
-abc auth context add seedling-ana \
-    --endpoint https://seedling.abc-cluster.cloud \
-    --access-token "$(cat ~/.abc-token)"      # read from a file, never typed inline
+# 1. create the file with restrictive permissions BEFORE putting anything in it,
+#    somewhere nothing syncs or commits -- your home directory, not a project
+install -m 600 /dev/null ~/puc-ana-context.yaml
+
+# 2. open it in an editor and paste the snippet. Do NOT echo it, cat it into place,
+#    or pass it on a command line: all three put the token in your shell history.
+$EDITOR ~/puc-ana-context.yaml
+
+# 3. import it
+abc auth context add --from-file ~/puc-ana-context.yaml
+
+#    if the snippet names the context something other than puc-ana, rename on import:
+abc auth context add --from-file ~/puc-ana-context.yaml --as puc-ana
+
+# 4. confirm it registered -- this prints names and endpoints only, never tokens
+abc auth context list
+
+# 5. remove the copy. The credential now lives in ~/.abc/config.yaml.
+rm -f ~/puc-ana-context.yaml
 ```
+
+**Use the file form, not the flag form.** The flag form
+(`abc auth context add <name> --endpoint … --access-token …`) sets exactly those two fields and
+nothing else. The file form preserves every sub-field the snippet carries — `admin.services`,
+`capabilities`, `cluster_type` — and that is where the node pools, the object-store endpoint and
+the service URLs live. Import with flags and those come back unset, so jobs are accepted and
+never placed, and the object store is reached over the wrong address. Both failures look like
+something other than a missing config field.
 
 Two notes.
 
@@ -121,7 +154,7 @@ the others. Adding one context once is fine. Switching between contexts is not.
 **Pass the context per command anyway:**
 
 ```bash
-ABC_CLI_CONTEXT=seedling-ana abc <subcommand> ...
+ABC_CLI_CONTEXT=puc-ana abc <subcommand> ...
 ```
 
 That is the convention the pipeline's launcher requires (it reads `ABC_CLI_CONTEXT` from
@@ -131,8 +164,8 @@ have a second context.
 Verify, without printing anything sensitive:
 
 ```bash
-ABC_CLI_CONTEXT=seedling-ana abc auth whoami
-ABC_CLI_CONTEXT=seedling-ana abc data list                 # should show your group's bucket
+ABC_CLI_CONTEXT=puc-ana abc auth whoami
+ABC_CLI_CONTEXT=puc-ana abc data list                 # should show your group's bucket
 ```
 
 If `abc data list` shows no bucket, or a run later says *"your user has no group bucket (group:
@@ -165,7 +198,7 @@ to diagnose here than inside a twelve-hour run.
 ### 4.1 — The CLI can reach the cluster
 
 ```bash
-abc doctor --context seedling-ana
+abc doctor --context puc-ana
 ```
 
 `--context` runs the checks against a named context **without switching the active one**, which
@@ -175,9 +208,9 @@ a minimal `raw_exec` batch job is submitted as a probe, waited on for up to 60 s
 Exit 0 means all three passed.
 
 ```bash
-abc doctor --context seedling-ana --skip-job     # groups 1 and 2 only, if the cluster is busy
-abc doctor --context seedling-ana --json         # machine-readable
-abc doctor --context seedling-ana --bundle       # a REDACTED support bundle, safe to share
+abc doctor --context puc-ana --skip-job     # groups 1 and 2 only, if the cluster is busy
+abc doctor --context puc-ana --json         # machine-readable
+abc doctor --context puc-ana --bundle       # a REDACTED support bundle, safe to share
 ```
 
 `--bundle` is the one diagnostic output here that is deliberately redacted and therefore safe to
@@ -188,7 +221,7 @@ send to someone. Prefer it over pasting raw command output when asking for help.
 There is no storage flag on the verification job; prove it with a round-trip instead.
 
 ```bash
-C=seedling-ana
+C=puc-ana
 ABC_CLI_CONTEXT=$C abc data list                              # your buckets
 echo "hello $(date -u +%FT%TZ)" > /tmp/abc-probe.txt
 ABC_CLI_CONTEXT=$C abc data push /tmp/abc-probe.txt \
@@ -207,7 +240,7 @@ If `abc data list` shows nothing, see the group-membership note in §3.
 ### 4.3 — The cluster will run a job for you: `hello-cluster`
 
 ```bash
-ABC_CLI_CONTEXT=seedling-ana abc job run hello-cluster \
+ABC_CLI_CONTEXT=puc-ana abc job run hello-cluster \
     --cores 1 --mem 512M --node-pool platform --name probe-hello
 ```
 
@@ -221,10 +254,10 @@ reservation can sit unplaced behind them. Pass `--node-pool platform` explicitly
 §6 gives — the context default may name a pool with no clients at all.
 
 ```bash
-ABC_CLI_CONTEXT=seedling-ana abc job status probe-hello
-ABC_CLI_CONTEXT=seedling-ana abc job logs   probe-hello
-ABC_CLI_CONTEXT=seedling-ana abc job trace  probe-hello     # if it failed
-ABC_CLI_CONTEXT=seedling-ana abc job stop   probe-hello
+ABC_CLI_CONTEXT=puc-ana abc job status probe-hello
+ABC_CLI_CONTEXT=puc-ana abc job logs   probe-hello
+ABC_CLI_CONTEXT=puc-ana abc job trace  probe-hello     # if it failed
+ABC_CLI_CONTEXT=puc-ana abc job stop   probe-hello
 ```
 
 Two fallbacks, in order, if it never starts:
@@ -242,7 +275,7 @@ The first check that exercises the actual pipeline path — plugin resolution, n
 work directory and the head job — on a workload that takes seconds instead of hours.
 
 ```bash
-ABC_CLI_CONTEXT=seedling-ana abc pipeline run nextflow-io/hello \
+ABC_CLI_CONTEXT=puc-ana abc pipeline run nextflow-io/hello \
     --head-pool platform --worker-pool platform \
     --work-dir s3://<group-bucket>/users/<you>/hello-workdir/ \
     --name probe-nf-hello --wait --logs
@@ -262,10 +295,10 @@ A code-server IDE on the cluster with your home directory bind-mounted, which su
 disconnection.
 
 ```bash
-ABC_CLI_CONTEXT=seedling-ana abc workbench start --cores 4 --mem 8192
-ABC_CLI_CONTEXT=seedling-ana abc workbench url      # prints the URL and password
-ABC_CLI_CONTEXT=seedling-ana abc workbench status
-ABC_CLI_CONTEXT=seedling-ana abc workbench stop     # releases the reservation
+ABC_CLI_CONTEXT=puc-ana abc workbench start --cores 4 --mem 8192
+ABC_CLI_CONTEXT=puc-ana abc workbench url      # prints the URL and password
+ABC_CLI_CONTEXT=puc-ana abc workbench status
+ABC_CLI_CONTEXT=puc-ana abc workbench stop     # releases the reservation
 ```
 
 Use it for reading results, iterating on an analysis script, and running notebooks against data
@@ -506,9 +539,9 @@ failing, check which pools have clients before changing anything in this reposit
 Watching and stopping a run:
 
 ```bash
-ABC_CLI_CONTEXT=seedling-ana abc pipeline runs                 # recent runs
-ABC_CLI_CONTEXT=seedling-ana abc pipeline logs <run-name>      # overview, per-task output
-ABC_CLI_CONTEXT=seedling-ana abc pipeline stop <run-name>      # the run and its worker jobs
+ABC_CLI_CONTEXT=puc-ana abc pipeline runs                 # recent runs
+ABC_CLI_CONTEXT=puc-ana abc pipeline logs <run-name>      # overview, per-task output
+ABC_CLI_CONTEXT=puc-ana abc pipeline stop <run-name>      # the run and its worker jobs
 ```
 
 **Verify that a stop actually stopped.** A known defect in this deployment is that a stopped
@@ -545,8 +578,8 @@ directories are the honest evaluation. Do not average them with the first.
 
 1. **Never run a command that prints a live credential into your transcript or any log.** That
    includes an unfiltered `--dry-run` (the job spec carries an injected MinIO secret and a Nomad
-   token in clear text), `abc workbench url`, `abc workbench connect`, `cat site.env`, and
-   `echo` of any token variable. Filter the output or redirect it to a file. A credential that
+   token in clear text), `abc workbench url`, `abc workbench connect`, `cat site.env`, `cat` of
+   the context snippet from §3, and `echo` of any token variable. Filter the output or redirect it to a file. A credential that
    reaches a transcript has to be rotated, and rotating it is someone else's afternoon.
 2. **Never run `abc auth context use`**, or edit `active_context` in `~/.abc/config.yaml`. Pass
    `ABC_CLI_CONTEXT=<name>` on every command instead.
@@ -554,7 +587,9 @@ directories are the honest evaluation. Do not average them with the first.
 4. **Stage only your own files** — `git add <paths>`, never `git add -A`. Sibling sessions leave
    uncommitted work in these trees.
 5. **Treat `~/.abc/config.yaml` as a secret file.** It holds every context's access token. Do
-   not print it, copy it into a message, or put it in a repository.
+   not print it, copy it into a message, or put it in a repository. The same goes for the
+   context snippet it was imported from — delete that copy once §3 step 4 confirms the
+   import, and do not leave it in a chat, a downloads folder or anything cloud-synced.
 6. **Install the CLI from a release or `abc self-update`.** Never cross-compile a binary into
    `/tmp` and copy it around — a forked toolchain makes it impossible to say which CLI submitted
    a given run.
