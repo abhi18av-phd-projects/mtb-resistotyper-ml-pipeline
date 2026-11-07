@@ -110,8 +110,8 @@ Eight values. None of them can be derived, and the last two are secrets.
 |---|---|---|---|
 | 1 | context name | `puc-ana` | no |
 | 2 | API endpoint | `https://seedling.abc-cluster.cloud` | no |
-| 3 | group bucket | `su-mbhg-bioinformatics` | no |
-| 4 | Nomad namespace | `su-mbhg-bioinformatics` | no |
+| 3 | group bucket | `su-mtb-resistotyper-ml` | no |
+| 4 | Nomad namespace | `su-mtb-resistotyper-ml` | no |
 | 5 | head node pool | `platform` | no |
 | 6 | worker node pool | `platform` — **not `compute`**; see §9 | no |
 | 7 | internal S3 endpoint | `http://<internal-ip>:9000` — the API port `:9000`, never the console `:9001` | no |
@@ -165,15 +165,27 @@ abc auth context list
 rm -f ~/puc-ana-context.yaml
 ```
 
-**The snippet must be a _member_ context, and you should check that it is.** A context
-exported from an operator's machine can carry cluster-wide credentials alongside the service
-wiring — a Grafana admin password under `admin.services.grafana.cred_source.local.password`,
-MinIO root credentials under `admin.services.minio.access_key` and `.secret_key`, an `admin.id`,
-and a `capabilities.secrets` block. A member context carries none of those: its MinIO entry is
-its own `cred_source.local.user` and `.password`, and its Nomad entry is its own scoped token
-and its group's `namespace`. Before importing, read the file and satisfy yourself that the four
-field names above are absent. If any is present, do not import it — say so, and ask for a member
-context instead.
+**Check whose credentials the snippet carries — by value, not by field name.** Your snippet
+legitimately contains *your own* MinIO key and secret under `admin.services.minio.access_key`
+and `.secret_key`, and your own name as `admin.id`. The CLI needs those exact fields: a context
+without them imports cleanly, but `abc data pull` then fails with *"admin.services.minio
+credentials not configured"* and `abc doctor` silently skips the MinIO probe. So their
+presence is not a warning sign.
+
+What would be wrong is **someone else's** credentials: an `access_key` or `admin.id` that is not
+your own user name (a root or operator account), a `grafana` block carrying an admin password,
+a `capabilities` block with `secrets`, or a Nomad token that is not a client token. Check
+without printing any secret:
+
+```bash
+grep -nE '^ +(access_key|id):|grafana|capabilities' ~/puc-ana-context.yaml
+```
+
+That prints the `access_key` and `id` lines (your user name) and nothing else if the file is
+clean — expect exactly two lines, both `puc-ana`. After importing, confirm with
+`ABC_CLI_CONTEXT=puc-ana abc auth whoami`: it must show `token type client` and your own group.
+If either check fails, remove the context (`abc auth context delete puc-ana`), delete the file,
+and ask for a new snippet.
 
 **Use the file form, not the flag form.** The flag form
 (`abc auth context add <name> --endpoint … --access-token …`) sets exactly those two fields and
@@ -267,13 +279,18 @@ echo "hello $(date -u +%FT%TZ)" > /tmp/abc-probe.txt
 ABC_CLI_CONTEXT=$C abc data push /tmp/abc-probe.txt \
     s3://<group-bucket>/users/<you>/abc-probe.txt
 ABC_CLI_CONTEXT=$C abc data stat s3://<group-bucket>/users/<you>/abc-probe.txt
-ABC_CLI_CONTEXT=$C abc data pull s3://<group-bucket>/users/<you>/abc-probe.txt /tmp/back.txt
-diff /tmp/abc-probe.txt /tmp/back.txt && echo "round-trip ok"
+ABC_CLI_CONTEXT=$C abc data pull s3://<group-bucket>/users/<you>/abc-probe.txt /tmp/back/
+diff /tmp/abc-probe.txt /tmp/back/abc-probe.txt && echo "round-trip ok"
 ABC_CLI_CONTEXT=$C abc data delete s3://<group-bucket>/users/<you>/abc-probe.txt
 ```
 
-`delete` is recoverable — it moves the object to the group's `trash/`. `remove` and `purge` are
-not; do not reach for either during a check.
+`pull` treats its destination as a **directory** and writes the object's own name inside it
+(`/tmp/back/abc-probe.txt`). Giving it a file-looking path such as `/tmp/back.txt` creates a
+directory with that name, which makes a `diff` against it pass for the wrong reason.
+
+`delete` is recoverable — it moves the object to `trash/<you>/…` in the group bucket, so a copy
+remains there after a successful check. `remove` and `purge` are not recoverable; do not reach
+for either during a check.
 
 If `abc data list` shows nothing, see the group-membership note in §3.
 
@@ -293,11 +310,17 @@ registered client in `platform` also runs eighteen of the platform's own service
 reservation can sit unplaced behind them. Pass `--node-pool platform` explicitly for the reason
 §6 gives — the context default may name a pool with no clients at all.
 
+**`--name` is only part of the job ID.** The submit output prints `Nomad job ID
+pucan-script-job-probe-hello-<hash>`; the commands below take **that** ID. Passing the bare
+`--name` gives *"job not found"* (404) or *"no allocations found"*. If you lost it,
+`abc job list | grep probe-hello` finds it.
+
 ```bash
-ABC_CLI_CONTEXT=puc-ana abc job status probe-hello
-ABC_CLI_CONTEXT=puc-ana abc job logs   probe-hello
-ABC_CLI_CONTEXT=puc-ana abc job trace  probe-hello     # if it failed
-ABC_CLI_CONTEXT=puc-ana abc job stop   probe-hello
+J=pucan-script-job-probe-hello-<hash>          # the ID printed by `abc job run`
+ABC_CLI_CONTEXT=puc-ana abc job status $J
+ABC_CLI_CONTEXT=puc-ana abc job logs   $J
+ABC_CLI_CONTEXT=puc-ana abc job trace  $J      # if it failed
+ABC_CLI_CONTEXT=puc-ana abc job stop   $J
 ```
 
 Two fallbacks, in order, if it never starts:
@@ -318,14 +341,26 @@ work directory and the head job — on a workload that takes seconds instead of 
 ABC_CLI_CONTEXT=puc-ana abc pipeline run nextflow-io/hello \
     --head-pool platform --worker-pool platform \
     --work-dir s3://<group-bucket>/users/<you>/hello-workdir/ \
-    --name probe-nf-hello --wait --logs
+    --name probe-nf-hello
 ```
 
 `--work-dir` is explicit because auto-derivation needs group membership; if yours is in place you
 can drop it. Everything else is the minimum this deployment needs, and it is the same shape the
 pipeline's own launcher produces.
 
-When this prints four greetings, the path the real pipeline uses is proven. **That is the point
+**Do not add `--wait` or `--logs`.** In CLI v0.1.83 both open a log stream that fails with
+`log stream 400 Bad Request: unknown task name "nf-task"`, so the command exits 1 even though
+the run was submitted and goes on to succeed. Submit plain, then watch the head job by the ID the
+submit prints (`puc-ana-<epoch>-nf-head-probe-nf-hello`):
+
+```bash
+J=puc-ana-<epoch>-nf-head-probe-nf-hello
+ABC_CLI_CONTEXT=puc-ana abc job status $J     # running … then: dead, 1 succeeded / 0 failed
+ABC_CLI_CONTEXT=puc-ana abc job logs   $J     # the head's Nextflow log
+```
+
+It takes about two minutes. When the log shows four greetings (*Bonjour*, *Ciao*, *Hello*,
+*Hola*) and the job reads `dead … 1 succeeded`, the path the real pipeline uses is proven. **That is the point
 at which §6 is safe.** If it fails, the failure is in the deployment and not in the pipeline —
 match it against §9 before changing anything in this repository.
 
@@ -376,9 +411,13 @@ way that looks like a different problem. Its header documents all four; the summ
 Extra flags pass straight through:
 
 ```bash
-scripts/launch.sh experiments/baseline.yml --wait --logs
+scripts/launch.sh experiments/baseline.yml --param drugs=RIF
 scripts/launch.sh experiments/baseline.yml --dry-run     # print the job spec, submit nothing
 ```
+
+Do not pass `--wait` or `--logs` for now (see §4.4): both fail on CLI v0.1.83 with
+`unknown task name "nf-task"` and exit 1 although the run proceeds. Watch it with
+`abc job status` and `abc job logs` on the head job ID the submit prints.
 
 **`--dry-run` prints the generated job specification, and that specification contains your
 injected credentials in clear text.** It is genuinely useful for checking pools, namespace and
@@ -425,7 +464,7 @@ environments that only exist in the research-monorepo checkout layout.
 ### Rung 3 — the test profile on the cluster (minutes)
 
 ```bash
-scripts/launch.sh experiments/<name>.yml --param drugs=RIF --param lineages=lineage2 --wait --logs
+scripts/launch.sh experiments/<name>.yml --param drugs=RIF --param lineages=lineage2
 ```
 
 This is the rung that catches *deployment* faults rather than pipeline faults: pools, namespace,
@@ -574,6 +613,9 @@ failing, check which pools have clients before changing anything in this reposit
 | the run reads `s3://su-example-group/` | `MTB_*` not forwarded into the head job — use the launcher |
 | database transfer at sub-MB/s | the head is on the public edge; `NF_MINIO_ENDPOINT` not forwarded |
 | your script edit had no effect | the analysis code ships **inside the container image**. Changing a step means rebuilding and re-tagging the image before it runs on the cluster |
+| `abc pipeline run` exits 1 with `log stream 400 … unknown task name "nf-task"` | the CLI's `--wait`/`--logs` log stream (v0.1.83); the run itself is fine — submit without them and use `abc job status` / `abc job logs <head-job-id>` |
+| `abc job status <name>` says "job not found" | `--name` is only part of the job ID — use the full ID the submit printed |
+| `abc data pull` ... "admin.services.minio credentials not configured" | the context lacks `admin.services.minio.access_key`/`.secret_key` — re-import the full snippet with `--from-file` |
 | the FE identity check fails | FE code changed without `FE_VERSION` being bumped — that is the lock working. Bump, add a `FE_CHANGELOG.md` entry, then `--lock` |
 
 Watching and stopping a run:
