@@ -1,0 +1,30 @@
+# Catalogue reproduction, for thesis Chapter 6 Table 6.1 (corrections, examiner 2).
+#
+# Question:   at the current pipeline, how closely does the catalogue branch rebuild the
+#             published CRyPTIC v1.1.1 catalogues for rifampicin and bedaquiline? Reported
+#             as agreement on shared entries, the COUNT of R calls in each catalogue, and
+#             the RECOVERY of the reference's specific R mutations (compare_catalogue.py).
+# Prediction: written before the run, from the 2026-09-10 bedaquiline build (76bd122):
+#             BDQ 97.4% agreement on 192 shared entries, 33 R calls against the
+#             reference's 35, 24 of 35 recovered. RIF near-complete agreement and
+#             recovery (Table 6.1 as examined: 410 of 411, 42 of 42; not reproduced since).
+#
+# The reference is passed on the command line, so this file names no bucket:
+#   scripts/launch.sh experiments/catalogue-reproduction.yml \
+#     --param catalogue_reference=s3://<group-bucket>/references/catalogues/MTBC-CRyPTICv1.1.1-2025.8.csv
+# The cohort tag is CRyPTIC-v1.0, so the reference is v1.1.1 even though the database
+# is v3.4.0 (README: match the reference to the cohort, not to the database).
+
+experiment: catalogue-reproduction
+
+build_catalogue: true
+catalogue_drugs: RIF,BDQ
+catalogue_genes: 'RIF:rpoB;BDQ:Rv0678,atpE,pepQ'
+catalogue_dataset_tag: CRyPTIC-v1.0
+catalogue_phenotype_source: dst_measurements
+catalogue_test: Binomial
+catalogue_background: 0.05
+catalogue_p: 0.9
+catalogue_strict_unlock: true
+catalogue_grammar: GARC1
+catalogue_values: RUS

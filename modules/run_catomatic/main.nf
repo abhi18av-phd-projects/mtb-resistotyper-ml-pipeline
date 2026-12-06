@@ -32,6 +32,10 @@ process RUN_CATOMATIC {
     def version = "${params.catalogue_version}"
     // String param, and "false" is truthy in Groovy.
     def strict = params.catalogue_strict_unlock.toString().toBoolean() ? '--strict_unlock' : ''
+    // The manifest below is written by a Python heredoc, so the boolean has to be a Python
+    // literal. Interpolating the param itself emitted `true`, which Python read as a name
+    // and the stage died with a NameError after the catalogue had already been exported.
+    def strict_py = params.catalogue_strict_unlock.toString().toBoolean() ? 'True' : 'False'
     """
     # Exported here, not read from the ambient environment: a task runs in a
     # container that inherits nothing, so a manifest that reads these from
@@ -85,7 +89,7 @@ Path("build_${drug}.json").write_text(json.dumps({
         "test": "${params.catalogue_test}",
         "background": ${params.catalogue_background},
         "p": ${params.catalogue_p},
-        "strict_unlock": ${params.catalogue_strict_unlock},
+        "strict_unlock": ${strict_py},
         "grammar": "${params.catalogue_grammar}",
         "values": "${params.catalogue_values}",
         "frs_threshold": cohort.get("frs_threshold"),
