@@ -542,7 +542,7 @@ producing a mart that looks fine and is not.
 | `nomad_delete_on_completion` | true | **set false while debugging** — a completed worker job is deleted with its allocation, events and logs, so a failure deletes its own evidence |
 | `skip_db_check` | false | |
 
-Catalogue-build parameters (`catalogue_*`) are documented in the README. Four of them will
+Catalogue-build parameters (`catalogue_*`) are documented in the README. Several of them will
 silently produce a *plausible but wrong* catalogue if changed carelessly; read that section
 before touching them.
 

@@ -217,37 +217,63 @@ declares **no licence**, so they are used here and not redistributed. **Match th
 the cohort, not to the database:** a build over the `CRyPTIC-v1.0` tag compares against the
 v1.1.1 catalogue even when the database is v3.4.0.
 
-### Four things that will silently produce the wrong catalogue
+### Six things that will silently produce the wrong catalogue
 
 Each of these was found by checking a real build against published figures, and each returns a
 plausible catalogue rather than an error. The defaults are set so that none of them is the
 default, and the extraction refuses rather than guesses.
 
-**The phenotype source is `dst_measurements`, not `ukmyc_phenotypes`.** Both carry a binary
-call. On the `CRyPTIC-v1.0` cohort the first yields 39,402 phenotyped samples and the second
-12,324. `ukmyc_phenotypes` is the MIC-plate reading the feature marts use; the DST phenotype is
-what the published catalogues are built on. `--catalogue_phenotype_source` selects, so a
-comparison between them is a run rather than a rewrite.
+**The inputs are prepared, not selected.** catomatic takes a samples table and a mutations
+table, and both exist in the compendium, so two filtered `SELECT`s will run and return a
+catalogue. They will not return the published one. The authors prepare the tables first, and
+`extract_cohort.py` ports that preparation (`prep_phenotypes` and `prep_mutations` in
+`protocols/functions.py` of `fowler-lab/cryptic-catalogues-2025`) step for step: a minor-allele
+row is named by `MINOR_MUTATION`; null, synonymous and filter-fail calls are dropped;
+low-quality phenotypes are dropped and a resistant call takes priority over a susceptible one.
+Naming minor-allele rows by `MUTATION` instead, with nothing else changed, removes 49 of the
+411 named rifampicin entries from the build.
 
-**FRS is mostly null, so FRS filtering is off.** The column is populated for 10.19% of mutation
-rows in the v3.4.0 build and 0.33% in v2.1.2. `FRS >= 0.9` takes rpoB from 78,542 rows to 60 and
-still returns a catalogue. `--catalogue_frs` is `null` by default and the extraction refuses a
-threshold below 50% coverage unless `--allow-sparse-frs` is passed. catomatic has its own
-`--frs`; the filtering is done at extraction instead because only there can the run report how
-much of the data carried an FRS value at all.
+**Read support comes from the `variants` table.** `FRS` is `MINOR_READS / COVERAGE` where a
+VCF record has minor reads and 1 otherwise, joined to the mutation on isolate, gene and gene
+position. `mutations.FRS` is not that column: it is populated for 10.19% of mutation rows in
+the v3.4.0 build and 0.33% in v2.1.2, so `FRS >= 0.9` on it takes rpoB from 78,542 rows to 60
+and still returns a catalogue. The compendium must therefore carry `variants` (stage 09 of the
+build), and the extraction fails on one that does not. The threshold itself, `--catalogue_frs`
+(default 0.1, as published), is applied by catomatic; the cohort report counts the rows that
+carry an FRS value and the rows that pass.
+
+**The grading parameters are per drug.** The published catalogues are not built at one
+setting. `--catalogue_background` and `--catalogue_p` take a scalar or a
+`DRUG:value;DRUG:value` map, default `RIF:0.2;BDQ:0.05` and `0.9`, which are the settings named
+by the sweep artefacts in the authors' repository. Rifampicin graded at bedaquiline's 0.05
+changes the call on 42 published entries. A drug the map omits stops the run.
+
+**The phenotype source is `dst_measurements`, not `ukmyc_phenotypes`.** Both carry a binary
+call. `ukmyc_phenotypes` is the MIC-plate reading the feature marts use and covers about a
+third of the cohort; the DST phenotype is what the published catalogues are built on.
+`--catalogue_phenotype_source` selects, so a comparison between them is a run rather than a
+rewrite.
 
 **Restrict the genes.** Unrestricted, a build grades all 1,801 genes the cohort carries,
 including the PE/PPE families no catalogue entry mentions. `--catalogue_genes` defaults to the
 genes named in the original publications: `RIF:rpoB;BDQ:Rv0678,atpE,pepQ`.
 
 **The cohort is a release tag, not a sample list.** `wgs_samples.dataset = 'CRyPTIC-v1.0'`
-recovers 39,545 samples, 39,402 of them phenotyped, against the 39,358 the catomatic paper
-reports — a +44 (0.11%) QC-definition difference. Only the v3.4.0 build publishes that column;
-against v2.1.2 the extraction fails with that explanation rather than building from an
-unfiltered cohort.
+with `in_final_tables` is 39,505 isolates, 39,362 of them carrying a usable phenotype, against
+the 39,358 the catomatic paper reports. Only the v3.4.0 build publishes those columns; against
+v2.1.2 the extraction fails with that explanation rather than building from an unfiltered
+cohort.
 
-Samples carrying contradictory phenotypes for the same drug (271 of them for rifampicin) are
-dropped and counted, not resolved by an unstated rule.
+### What the comparison reports
+
+`comparison_<drug>.json` gives every figure twice: over all rows, and under `explicit` over
+named entries only, with wildcard rules (`rpoB@*=`, `rpoB@*_indel`) set aside. Two builds
+agree on a wildcard because they were handed the same rule file, so a reproduction table
+should quote the named entries. On the `CRyPTIC-v1.0` cohort the build shares all 411 named
+rifampicin entries with the published v1.1.1 catalogue and 209 of the 210 bedaquiline ones.
+The bedaquiline entry it lacks is `atpE@RFill`, a default rule the authors add by hand in
+their wildcards file. No build derives it from data; pass their file with
+`--catalogue_wildcards` to carry it.
 
 ## The publishable artefact
 

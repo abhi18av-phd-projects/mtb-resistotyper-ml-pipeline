@@ -6,6 +6,15 @@
  * this process fails loudly on a database that does not carry the column: a
  * silent fallback to the whole compendium yields a catalogue that looks like
  * the paper's and answers a different question.
+ *
+ * The tables are PREPARED, not selected: the script ports the catalogue
+ * authors' own input preparation (minor-allele naming, read support from the
+ * variants table, null, synonymous and filter-fail calls dropped, one
+ * phenotype per isolate with R taking priority). It therefore needs a
+ * compendium that carries the variants table, and fails on one that does not.
+ *
+ * The read-support threshold is passed for the record only. Every row is
+ * emitted with its FRS and RUN_CATOMATIC applies the threshold.
  */
 process EXTRACT_COHORT {
     tag "${drug}/${dataset_tag}/frs${frs}"
@@ -33,6 +42,8 @@ process EXTRACT_COHORT {
         --phenotype-source ${params.catalogue_phenotype_source} \\
         ${frs_arg} \\
         ${gene_arg} \\
+        --threads ${task.cpus} \\
+        --memory-limit ${task.memory.toGiga().intdiv(2)}GB \\
         --out \$OLDPWD/
 
     cd \$OLDPWD
@@ -41,7 +52,7 @@ process EXTRACT_COHORT {
     stub:
     """
     printf 'UNIQUEID,PHENOTYPE\nstub.1,R\nstub.2,S\n' > samples_${drug}.csv
-    printf 'UNIQUEID,MUTATION\nstub.1,rpoB@S450L\n'    > mutations_${drug}.csv
+    printf 'UNIQUEID,MUTATION,FRS,IS_MINOR\nstub.1,rpoB@S450L,1.0,false\n' > mutations_${drug}.csv
     echo '{"drug":"${drug}","dataset_tag":"${dataset_tag}","stub":true}' > cohort_${drug}.json
     echo '{"rpoB@*=":{"pred":"S"}}' > wildcards_${drug}.json
     """

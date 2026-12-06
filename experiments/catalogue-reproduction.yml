@@ -1,21 +1,36 @@
 # Catalogue reproduction, for thesis Chapter 6 Table 6.1 (corrections, examiner 2).
 #
-# Question:   at the current pipeline, how closely does the catalogue branch rebuild the
-#             published CRyPTIC v1.1.1 catalogues for rifampicin and bedaquiline? Reported
-#             as agreement on shared entries, the COUNT of R calls in each catalogue, and
-#             the RECOVERY of the reference's specific R mutations (compare_catalogue.py).
-# Prediction: written before the run, from the 2026-09-10 bedaquiline build (76bd122):
-#             BDQ 97.4% agreement on 192 shared entries, 33 R calls against the
-#             reference's 35, 24 of 35 recovered. RIF near-complete agreement and
-#             recovery (Table 6.1 as examined: 410 of 411, 42 of 42; not reproduced since).
+# Question:   does the catalogue branch rebuild the published CRyPTIC v1.1.1 catalogues for
+#             rifampicin and bedaquiline? Reported per compare_catalogue.py over named
+#             entries (wildcard rules set aside): entries shared with the reference,
+#             agreement on them, and RECOVERY of the reference's resistant mutations.
+#
+# History:    the first recorded run of this arm (2026-12-05, revision 2a709ca) did not.
+#             It shared 345 of the 411 named rifampicin entries and 177 of the 210
+#             bedaquiline ones. The cause was the branch, not the method: it emitted the
+#             mutations table unprepared and graded both drugs at one background rate.
+#             The branch now ports the authors' input preparation (extract_cohort.py) and
+#             takes the grading parameters per drug.
+#
+# Prediction: written before the run, from a local build on the same inputs with
+#             catomatic 0.2.1 (2026-12-06):
+#             RIF  411 of 411 named entries shared, 411 agree, 42 of 42 recovered.
+#             BDQ  209 of 210 shared, 209 agree, 34 of 35 recovered. The one reference
+#                  entry not built is atpE@RFill, a default rule the authors add by hand
+#                  in their wildcards file; no build derives it from data.
 #
 # The reference is passed on the command line, so this file names no bucket:
 #   scripts/launch.sh experiments/catalogue-reproduction.yml \
 #     --param catalogue_reference=s3://<group-bucket>/references/catalogues/MTBC-CRyPTICv1.1.1-2025.8.csv
 # The cohort tag is CRyPTIC-v1.0, so the reference is v1.1.1 even though the database
 # is v3.4.0 (README: match the reference to the cohort, not to the database).
+#
+# The database must carry the variants table (stage 09 of the compendium build): the
+# preparation takes read support from it. The site's default compendium was built
+# without it, so this arm names the one that has it.
 
-experiment: catalogue-reproduction
+experiment: catalogue-reproduction-authors-preparation
+db_name: cryptic-v3.4.0-variants.duckdb
 
 build_catalogue: true
 catalogue_drugs: RIF,BDQ
@@ -23,8 +38,11 @@ catalogue_genes: 'RIF:rpoB;BDQ:Rv0678,atpE,pepQ'
 catalogue_dataset_tag: CRyPTIC-v1.0
 catalogue_phenotype_source: dst_measurements
 catalogue_test: Binomial
-catalogue_background: 0.05
+# Per drug, as published: catalogues/MTBC-CRyPTICv1.1.1-2025.8/frs/<drug>/ in
+# fowler-lab/cryptic-catalogues-2025 holds rif at bg_0.2_p_0.9 and bdq at bg_0.05_p_0.9.
+catalogue_background: 'RIF:0.2;BDQ:0.05'
 catalogue_p: 0.9
+catalogue_frs: 0.1
 catalogue_strict_unlock: true
 catalogue_grammar: GARC1
 catalogue_values: RUS
