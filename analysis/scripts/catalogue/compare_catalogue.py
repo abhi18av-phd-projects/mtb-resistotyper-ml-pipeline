@@ -53,6 +53,62 @@ def _drug_rows(path: Path, drug: str) -> dict[str, str]:
     return out
 
 
+def _is_wildcard(mutation: str) -> bool:
+    """A rule over a class of mutations rather than one named mutation.
+
+    A piezo catalogue carries two kinds of row. A named entry is one mutation.
+    A wildcard rule -- `rpoB@*=`, `rpoB@*_indel`, `rpoB@-*?` -- covers a class,
+    and its call is written in the wildcards file by hand. Agreement on a
+    wildcard says the two builds were handed the same rule, not that they
+    graded anything alike, so wildcards are set aside before a reproduction
+    figure is quoted.
+    """
+    return "*" in mutation or "?" in mutation
+
+
+def _default_rules(path: Path, drug: str) -> set[str]:
+    """Named entries a catalogue marks as default rules in its evidence.
+
+    These are not wildcards and are counted with the named entries, but their
+    call also comes from the wildcards file (`<gene>@del_0.0`, and in the
+    published bedaquiline catalogue `atpE@RFill`). They are listed so a reader
+    can see which named entries no test produced.
+    """
+    out: set[str] = set()
+    with path.open(newline="") as fh:
+        reader = csv.DictReader(fh)
+        has_drug = reader.fieldnames and "DRUG" in reader.fieldnames
+        for row in reader:
+            if has_drug and (row.get("DRUG") or "").strip().upper() != drug.upper():
+                continue
+            mut = (row.get(KEY) or "").strip()
+            if mut and not _is_wildcard(mut) and "default_rule" in (row.get("EVIDENCE") or ""):
+                out.add(mut)
+    return out
+
+
+def _tally(a: dict[str, str], b: dict[str, str]) -> dict:
+    shared = sorted(set(a) & set(b))
+    agree = [m for m in shared if a[m] == b[m]]
+    ref_r = [m for m, c in b.items() if c == "R"]
+    recovered = [m for m in ref_r if a.get(m) == "R"]
+    return {
+        "n_entries_built": len(a),
+        "n_entries_reference": len(b),
+        "n_shared": len(shared),
+        "n_agree": len(agree),
+        "pct_agree": round(100.0 * len(agree) / len(shared), 2) if shared else None,
+        "n_disagree": len(shared) - len(agree),
+        "n_only_in_built": len(set(a) - set(b)),
+        "n_only_in_reference": len(set(b) - set(a)),
+        "resistance_calls_built": len([m for m, c in a.items() if c == "R"]),
+        "resistance_calls_reference": len(ref_r),
+        "resistance_calls_recovered": len(recovered),
+        "resistance_recovery": f"{len(recovered)} of {len(ref_r)}",
+        "resistance_calls_not_recovered": sorted(set(ref_r) - set(recovered)),
+    }
+
+
 def compare(built: Path, reference: Path, drug: str, out_dir: Path) -> dict:
     a = _drug_rows(built, drug)
     b = _drug_rows(reference, drug)
@@ -61,6 +117,18 @@ def compare(built: Path, reference: Path, drug: str, out_dir: Path) -> dict:
     agree = [m for m in shared if a[m] == b[m]]
     disagree = [{"mutation": m, "built": a[m], "reference": b[m]}
                 for m in shared if a[m] != b[m]]
+
+    # The same comparison over named entries only, wildcard rules set aside.
+    # This is the reading a reproduction table quotes: on the published
+    # rifampicin catalogue it is 411 of the 416 rows.
+    explicit = _tally({m: c for m, c in a.items() if not _is_wildcard(m)},
+                      {m: c for m, c in b.items() if not _is_wildcard(m)})
+    rules_a, rules_b = _default_rules(built, drug), _default_rules(reference, drug)
+    explicit["definition"] = "entries naming one mutation; rows containing * or ? excluded"
+    explicit["default_rules_among_them_built"] = sorted(rules_a)
+    explicit["default_rules_among_them_reference"] = sorted(rules_b)
+    explicit["default_rules_only_in_reference"] = sorted(rules_b - rules_a)
+    explicit["default_rules_only_in_built"] = sorted(rules_a - rules_b)
 
     # Resistance-call recovery is the number the chapter quotes as "42 of 42":
     # of the reference's R calls, how many did the build also call R. It is
@@ -97,6 +165,8 @@ def compare(built: Path, reference: Path, drug: str, out_dir: Path) -> dict:
         "call_distribution_built": dict(Counter(a.values())),
         "call_distribution_reference": dict(Counter(b.values())),
         "disagreements": disagree[:200],
+        # Named entries only, wildcard rules set aside. See _is_wildcard.
+        "explicit": explicit,
     }
 
     # Vocabulary mismatch is reported, not resolved. RUS vs RFUS is a real
@@ -128,6 +198,11 @@ def main() -> None:
           f"(ref {r['n_entries_reference']}) shared={r['n_shared']} "
           f"agree={r['n_agree']} ({r['pct_agree']}%) "
           f"R recovered={r['resistance_recovery']}")
+    e = r["explicit"]
+    print(f"      named entries={e['n_entries_built']} "
+          f"(ref {e['n_entries_reference']}) shared={e['n_shared']} "
+          f"agree={e['n_agree']} ({e['pct_agree']}%) "
+          f"R recovered={e['resistance_recovery']}")
     if "prediction_vocabulary_differs" in r:
         print("       WARNING: prediction vocabularies differ "
               f"{r['prediction_vocabulary_differs']['built']} vs "

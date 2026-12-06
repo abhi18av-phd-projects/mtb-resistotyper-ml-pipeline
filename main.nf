@@ -148,8 +148,9 @@ workflow {
             .map { _summary, db -> db }
 
         // Fan out over drugs x read-support thresholds. The published sweep
-        // varies FRS at a fixed background and p, so the threshold belongs to
-        // the extraction and each setting is its own comparable unit.
+        // varies FRS at a fixed background and p, so each threshold is its own
+        // comparable unit. The extraction emits every row with its FRS and
+        // catomatic applies the threshold, as the authors' builds do.
         ch_cat_frs = params.catalogue_frs
             ? channel.fromList(params.catalogue_frs.toString().split(',').collect { it.trim() })
             : channel.of('none')
@@ -183,7 +184,35 @@ workflow {
                        tuple(drug, tag, frs, sm, mu, co, supplied) }
             : ch_cohort_files
 
-        ch_catalogues = RUN_CATOMATIC(ch_cat_ready).catalogue
+        // The grading parameters are PER DRUG. The published catalogues are
+        // not built at one setting: the authors grid-search background and p
+        // for each drug, and rifampicin's background is 0.2 where
+        // bedaquiline's is 0.05. A scalar applies to every drug; a map
+        // ("RIF:0.2;BDQ:0.05") names each, and a drug the map omits is an
+        // error rather than a default nobody chose.
+        def perDrug = { spec, drug, name ->
+            def text = spec.toString().trim()
+            if( !text.contains(':') )
+                return text
+            def byDrug = text.split(';')
+                .findAll { it.trim() }
+                .collectEntries { entry ->
+                    def (d, v) = entry.trim().split(':', 2)
+                    [(d.trim()): v.trim()]
+                }
+            if( !byDrug.containsKey(drug) )
+                error "--${name} '${text}' names no value for ${drug}"
+            return byDrug[drug]
+        }
+
+        ch_cat_graded = ch_cat_ready
+            .map { drug, tag, frs, sm, mu, co, wc ->
+                   tuple(drug, tag, frs,
+                         perDrug(params.catalogue_background, drug, 'catalogue_background'),
+                         perDrug(params.catalogue_p, drug, 'catalogue_p'),
+                         sm, mu, co, wc) }
+
+        ch_catalogues = RUN_CATOMATIC(ch_cat_graded).catalogue
 
         ch_comparisons = params.catalogue_reference
             ? COMPARE_CATALOGUE(

@@ -7,19 +7,25 @@
  * notebook-bound analysis survives being decomposed into declared cluster jobs,
  * and rewriting it would forfeit that claim.
  *
- * Read support is filtered upstream in EXTRACT_COHORT rather than by catomatic's
- * own --frs. Both would filter; only the extraction can report what fraction of
- * the rows in scope carried an FRS value at all, and on this compendium that is
- * 10.19% -- the difference between a threshold that selects and one that
- * silently discards nearly everything.
+ * Read support is applied HERE, by catomatic's own --frs, on the FRS column
+ * EXTRACT_COHORT derives from the variants table. That is how the authors
+ * build, and the threshold is part of the grading, so it belongs with the
+ * other grading parameters. The extraction reports how many rows carry an FRS
+ * value and how many pass the threshold, so a threshold that discards most of
+ * the cohort is visible in the cohort report rather than only in the result.
+ *
+ * Background and p arrive per drug. The published catalogues are built at
+ * per-drug settings, and one background rate for every drug does not
+ * reproduce them: rifampicin at 0.05 instead of 0.2 changes the call on 42
+ * published entries and loses 5 more.
  */
 process RUN_CATOMATIC {
     tag "${drug}/frs${frs}"
     label 'catalogue'
 
     input:
-    tuple val(drug), val(dataset_tag), val(frs), path(samples), path(mutations),
-          path(cohort), path(wildcards)
+    tuple val(drug), val(dataset_tag), val(frs), val(background), val(p_value),
+          path(samples), path(mutations), path(cohort), path(wildcards)
 
     output:
     tuple val(drug), val(dataset_tag), val(frs),
@@ -36,6 +42,11 @@ process RUN_CATOMATIC {
     // literal. Interpolating the param itself emitted `true`, which Python read as a name
     // and the stage died with a NameError after the catalogue had already been exported.
     def strict_py = params.catalogue_strict_unlock.toString().toBoolean() ? 'True' : 'False'
+    // 'none' builds without a threshold. The manifest takes a Python literal,
+    // for the same reason the boolean above does.
+    def has_frs = !(frs == null || frs.toString() == 'none')
+    def frs_arg = has_frs ? "--frs ${frs}" : ''
+    def frs_py  = has_frs ? "${frs}" : 'None'
     """
     # Exported here, not read from the ambient environment: a task runs in a
     # container that inherits nothing, so a manifest that reads these from
@@ -58,8 +69,9 @@ process RUN_CATOMATIC {
         --grammar ${params.catalogue_grammar} \\
         --values ${params.catalogue_values} \\
         --test ${params.catalogue_test} \\
-        --background ${params.catalogue_background} \\
-        --p ${params.catalogue_p} \\
+        --background ${background} \\
+        --p ${p_value} \\
+        ${frs_arg} \\
         ${strict}
 
     catomatic binary \\
@@ -68,8 +80,9 @@ process RUN_CATOMATIC {
         --to_json \\
         --outfile catalogue_${drug}.json \\
         --test ${params.catalogue_test} \\
-        --background ${params.catalogue_background} \\
-        --p ${params.catalogue_p} \\
+        --background ${background} \\
+        --p ${p_value} \\
+        ${frs_arg} \\
         ${strict}
 
     # The build manifest is what makes the catalogue interpretable later: the
@@ -87,12 +100,13 @@ Path("build_${drug}.json").write_text(json.dumps({
     "genbank_ref": "${params.catalogue_genbank_ref}",
     "grading": {
         "test": "${params.catalogue_test}",
-        "background": ${params.catalogue_background},
-        "p": ${params.catalogue_p},
+        "background": ${background},
+        "p": ${p_value},
         "strict_unlock": ${strict_py},
         "grammar": "${params.catalogue_grammar}",
         "values": "${params.catalogue_values}",
-        "frs_threshold": cohort.get("frs_threshold"),
+        "frs_threshold": ${frs_py},
+        "frs_applied_by": "catomatic --frs",
     },
     "cohort": cohort,
     "provenance": {
